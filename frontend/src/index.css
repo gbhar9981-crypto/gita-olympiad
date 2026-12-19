@@ -1,0 +1,25 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  font-family: "Plus Jakarta Sans", sans-serif;
+  background-color: #fffaf0;
+  background-image:
+    radial-gradient(circle at 10% 10%, rgba(245, 158, 11, 0.12) 0%, transparent 40%),
+    radial-gradient(circle at 90% 20%, rgba(15, 41, 66, 0.08) 0%, transparent 40%),
+    radial-gradient(circle at 50% 90%, rgba(217, 119, 6, 0.1) 0%, transparent 45%);
+  background-attachment: fixed;
+}
+
+.font-royal {
+  font-family: "Cinzel", serif;
+}
+
+.font-sanskrit {
+  font-family: "Noto Sans Devanagari", sans-serif;
+}
+
+.gold-shimmer {
+  background: linear-gradient(120deg, #b45309, #f59e0b, #fbbf24, #d97706);
+}
