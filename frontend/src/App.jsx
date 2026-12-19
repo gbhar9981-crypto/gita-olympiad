@@ -55,7 +55,7 @@ export default function App() {
           >
             <div className="w-11 h-11 shrink-0 rounded-full gold-shimmer p-[2px] shadow-md overflow-hidden">
               <img
-                src="/krishna-logo.gif"
+                src="Krishna.jpeg"
                 alt="Lord Krishna animated emblem"
                 className="w-full h-full rounded-full object-cover bg-[#0b1f33]"
               />
