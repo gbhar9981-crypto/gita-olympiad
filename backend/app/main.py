@@ -2,6 +2,8 @@ import csv
 import io
 import json
 import os
+import cloudinary
+import cloudinary.uploader
 import secrets
 import uuid
 from pathlib import Path
@@ -33,6 +35,24 @@ from .models import FormConfig, Registration
 from .schemas import FormConfigSchema, LoginRequest
 
 load_dotenv()
+CLOUDINARY_ENABLED = all([
+    os.getenv("CLOUDINARY_CLOUD_NAME"),
+    os.getenv("CLOUDINARY_API_KEY"),
+    os.getenv("CLOUDINARY_API_SECRET"),
+])
+
+if CLOUDINARY_ENABLED:
+    cloudinary.config(
+        cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
+        api_key=os.getenv("CLOUDINARY_API_KEY"),
+        api_secret=os.getenv("CLOUDINARY_API_SECRET"),
+        secure=True,
+    )
+
+def resolve_screenshot_url(stored_ref: str) -> str:
+    if stored_ref.startswith("http://") or stored_ref.startswith("https://"):
+        return stored_ref
+    return f"/uploads/{stored_ref}"
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = BASE_DIR / "uploads"
@@ -233,7 +253,6 @@ def update_form_config(
     db.refresh(config)
     return {"status": "updated"}
 
-
 @app.post("/api/register")
 async def register_student(
     form_data: str = Form(...),
@@ -253,17 +272,28 @@ async def register_student(
             detail="Only JPG, JPEG, PNG, or WEBP payment screenshots are allowed.",
         )
 
-    filename = f"{uuid.uuid4().hex}{ext}"
-    file_path = UPLOAD_DIR / filename
-
     contents = await screenshot.read()
     if len(contents) > 5 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File size must be under 5MB.")
 
-    with open(file_path, "wb") as f:
-        f.write(contents)
+    if CLOUDINARY_ENABLED:
+        try:
+            upload_result = cloudinary.uploader.upload(
+                io.BytesIO(contents),
+                folder="gita_olympiad_receipts",
+                public_id=uuid.uuid4().hex,
+                resource_type="image",
+            )
+            stored_ref = upload_result["secure_url"]
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Image upload failed: {str(e)}")
+    else:
+        filename = f"{uuid.uuid4().hex}{ext}"
+        with open(UPLOAD_DIR / filename, "wb") as f:
+            f.write(contents)
+        stored_ref = filename
 
-    reg = Registration(data=parsed_data, screenshot_filename=filename)
+    reg = Registration(data=parsed_data, screenshot_filename=stored_ref)
     db.add(reg)
     db.commit()
     db.refresh(reg)
@@ -281,7 +311,7 @@ def list_registrations(
             "id": r.id,
             "submitted_at": r.submitted_at.strftime("%Y-%m-%d %H:%M:%S"),
             "data": r.data,
-            "screenshot_url": f"/uploads/{r.screenshot_filename}",
+            "screenshot_url": resolve_screenshot_url(r.screenshot_filename),
         }
         for r in rows
     ]
@@ -297,9 +327,14 @@ def delete_registration(
     if not reg:
         raise HTTPException(status_code=404, detail="Registration not found")
 
-    file_path = UPLOAD_DIR / reg.screenshot_filename
-    if file_path.exists():
-        file_path.unlink()
+    if reg.screenshot_filename.startswith(("http://", "https://")):
+        if CLOUDINARY_ENABLED:
+            public_id = f"gita_olympiad_receipts/{Path(reg.screenshot_filename).stem}"
+            cloudinary.uploader.destroy(public_id, resource_type="image")
+    else:
+        file_path = UPLOAD_DIR / reg.screenshot_filename
+        if file_path.exists():
+            file_path.unlink()
 
     db.delete(reg)
     db.commit()
@@ -317,14 +352,14 @@ def export_csv(
     output = io.StringIO()
     writer = csv.writer(output)
 
-    headers = ["ID", "Submitted At"] + [f["label"] for f in fields] + ["Screenshot File"]
+    headers = ["ID", "Submitted At"] + [f["label"] for f in fields] + ["Screenshot URL"]
     writer.writerow(headers)
 
     for r in rows:
         row = [r.id, r.submitted_at.strftime("%Y-%m-%d %H:%M:%S")]
         for f in fields:
             row.append(r.data.get(f["id"], ""))
-        row.append(f"/uploads/{r.screenshot_filename}")
+        row.append(resolve_screenshot_url(r.screenshot_filename))
         writer.writerow(row)
 
     output.seek(0)
@@ -333,8 +368,7 @@ def export_csv(
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=gita_olympiad_registrations.csv"},
     )
-
-
+    
 # Catch-all route serving built React app via Jinja2
 # Serve files from dist/ (like krishna-arjuna.jpg, krishna-logo.gif) or fallback to index.html
 @app.get("/{full_path:path}", response_class=HTMLResponse)
