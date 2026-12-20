@@ -6,7 +6,10 @@ import secrets
 import uuid
 from pathlib import Path
 from typing import Optional
-
+import base64
+import hashlib
+import hmac
+import time
 from dotenv import load_dotenv
 from fastapi import (
     Depends,
@@ -166,15 +169,35 @@ if assets_dir.exists():
 
 templates = Jinja2Templates(directory=str(DIST_DIR))
 
+ADMIN_SECRET = os.getenv("ADMIN_SECRET", ADMIN_PASSWORD)
+TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
+
+
+def create_admin_token() -> str:
+    exp = int(time.time()) + TOKEN_TTL_SECONDS
+    payload = base64.urlsafe_b64encode(f"admin:{exp}".encode()).decode()
+    sig = hmac.new(ADMIN_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
 
 def verify_admin(authorization: Optional[str] = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Unauthorized")
     token = authorization.replace("Bearer ", "").strip()
-    if token not in VALID_TOKENS:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    try:
+        payload, sig = token.split(".", 1)
+        expected = hmac.new(ADMIN_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            raise HTTPException(status_code=401, detail="Invalid token")
+        decoded = base64.urlsafe_b64decode(payload.encode()).decode()
+        role, exp_str = decoded.split(":", 1)
+        if role != "admin" or int(exp_str) < int(time.time()):
+            raise HTTPException(status_code=401, detail="Token expired")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid token")
     return True
-
 
 @app.get("/api/form-config")
 def get_form_config(db: Session = Depends(get_db)):
@@ -192,10 +215,7 @@ def get_form_config(db: Session = Depends(get_db)):
 def admin_login(payload: LoginRequest):
     if payload.password != ADMIN_PASSWORD:
         raise HTTPException(status_code=401, detail="Incorrect admin password")
-    token = secrets.token_hex(24)
-    VALID_TOKENS.add(token)
-    return {"token": token}
-
+    return {"token": create_admin_token()}
 
 @app.put("/api/form-config")
 def update_form_config(
